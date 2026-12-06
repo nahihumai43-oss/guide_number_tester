@@ -1,0 +1,34 @@
+{
+  "base_url": "https://anysex.com",
+  "categories": [
+    {
+      "slug": "home",
+      "urls": [
+        "https://anysex.com/",
+        "https://anysex.com/videos/new/",
+        "https://anysex.com/videos/new/2/",
+        "https://anysex.com/videos/new/3/",
+        "https://anysex.com/videos/new/4/",
+        "https://anysex.com/videos/new/5/"
+      ]
+    },
+    {
+      "slug": "indian",
+      "pages": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "output_json": "anysex_playlist.json",
+  "scroll_count": 3,
+  "page_wait_seconds": 4,
+  "video_wait_seconds": 14,
+  "max_videos_per_page": 0,
+  "block_ads": true,
+  "require_stream": true,
+  "min_remaining_seconds": 120
+}
