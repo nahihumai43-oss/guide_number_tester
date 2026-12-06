@@ -1,0 +1,78 @@
+name: Anysex Home and Categories Scraper
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */2 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: anysex-category
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install selenium beautifulsoup4
+      - name: Validate files
+        run: |
+          python -m py_compile anysex_scraper.py
+          python -m json.tool anysex_config.json > /dev/null
+      - name: Run scraper
+        run: python anysex_scraper.py --config anysex_config.json
+      - name: Upload debug HTML and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anysex-debug
+          path: anysex_debug/
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Validate result
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          config = json.loads(Path('anysex_config.json').read_text())
+          data = json.loads(Path(config['output_json']).read_text())
+          if not isinstance(data, list) or not data:
+              raise SystemExit('No video records found')
+          print('Entries:', len(data))
+          from urllib.parse import urlsplit
+          for item in data:
+              stream = item.get('stream_url', '')
+              parsed = urlsplit(stream)
+              if parsed.hostname != 'vcdn.anysex.com' or not parsed.path.lower().endswith('.mp4'):
+                  raise SystemExit('Invalid CDN stream_url found')
+          print('Validated vcdn.anysex.com MP4 streams:', len(data))
+          PY
+      - name: Upload playlist
+        uses: actions/upload-artifact@v4
+        with:
+          name: anysex-playlist
+          path: anysex_playlist.json
+          if-no-files-found: error
+      - name: Commit updated playlist
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add anysex_playlist.json
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "Update Anysex playlist"
+            git push
+          fi
