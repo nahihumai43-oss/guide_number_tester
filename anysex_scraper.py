@@ -206,81 +206,31 @@ def network_events(driver):
 
 
 def player_activate(driver):
-    """Trigger a normal video player, including a player embedded in an iframe.
+    """Start HTML5 player in top frame without scanning every iframe.
 
-    We do not click arbitrary page elements, login prompts, or advertisement links.
+    Previous build checked 4+ iframes even after HTML5 play(), and Selenium
+    switch_to.default_content() sometimes blocked Chrome's renderer on GitHub.
+    This site already exposes the target CDN URL after HTML5 playback.
     """
-    play_selectors = (
-        ".vjs-big-play-button",
-        ".jwplayer .jw-icon-display",
-        ".jwplayer .jw-icon-playback",
-        ".plyr__control--overlaid",
-        ".fp-play",
-        "button[aria-label='Play']",
-        "button[title='Play']",
-        ".video-player .play-button",
-        "[data-testid='play-button']",
-    )
-
-    def play_in_current_frame():
-        try:
-            state = driver.execute_script("""
-              let attempted = 0;
-              for (const v of document.querySelectorAll('video')) {
-                v.muted = true;
-                try {
-                  const p = v.play();
-                  if (p && p.catch) p.catch(() => {});
-                  attempted++;
-                } catch (e) {}
-              }
-              return attempted;
-            """)
-        except WebDriverException:
-            state = 0
-        for selector in play_selectors:
-            try:
-                for node in driver.find_elements(By.CSS_SELECTOR, selector)[:3]:
-                    if node.is_displayed() and node.is_enabled():
-                        try:
-                            node.click()
-                            LOG.info("Clicked player control: %s", selector)
-                            return True
-                        except WebDriverException:
-                            try:
-                                driver.execute_script("arguments[0].click()", node)
-                                LOG.info("Clicked player control via JS: %s", selector)
-                                return True
-                            except WebDriverException:
-                                continue
-            except WebDriverException:
-                pass
-        if state:
-            LOG.info("Called play() on %d HTML5 video(s) in current frame", state)
-        return False
-
-    driver.switch_to.default_content()
-    if play_in_current_frame():
-        driver.switch_to.default_content()
-        return True
-
     try:
-        frames = driver.find_elements(By.CSS_SELECTOR, "iframe")
-        LOG.info("Searching %d iframes for a play button", min(len(frames), 6))
-        for index in range(min(len(frames), 6)):
-            driver.switch_to.default_content()
-            frames = driver.find_elements(By.CSS_SELECTOR, "iframe")
-            try:
-                driver.switch_to.frame(frames[index])
-                if play_in_current_frame():
-                    driver.switch_to.default_content()
-                    return True
-            except WebDriverException:
-                continue
-    finally:
         driver.switch_to.default_content()
-    LOG.warning("No recognized video player control available to activate")
-    return False
+        attempted = driver.execute_script("""
+          let attempted = 0;
+          for (const v of document.querySelectorAll('video')) {
+            v.muted = true;
+            try {
+              const p = v.play();
+              if (p && p.catch) p.catch(() => {});
+              attempted++;
+            } catch (e) {}
+          }
+          return attempted;
+        """)
+        LOG.info("Called play() on %d HTML5 video(s), iframe scanning disabled", attempted)
+        return bool(attempted)
+    except WebDriverException as e:
+        LOG.warning("HTML5 playback attempt failed: %s", type(e).__name__)
+        return False
 
 
 def gather_observations(driver):
@@ -293,7 +243,11 @@ def gather_observations(driver):
         obs.extend((u, "") for u in resources if isinstance(u, str))
     except WebDriverException:
         pass
-    soup = BeautifulSoup(driver.page_source, "html.parser")
+    try:
+        current_html = driver.execute_script("return document.documentElement.outerHTML") or ""
+    except WebDriverException:
+        current_html = ""
+    soup = BeautifulSoup(current_html, "html.parser")
     for node in soup.select("video[src], source[src]"):
         src = node.get("src", "")
         if src and not src.startswith("blob:"):
@@ -304,7 +258,7 @@ def gather_observations(driver):
             obs.append((urljoin(driver.current_url, node["content"]), ""))
     # Some players expose the already-issued URL in a script property, not a DOM <video> tag.
     # This only reads literal observed URL strings; it doesn't generate CDN signatures.
-    for raw in re.findall(r'https?:[^\s"\'<>\\]+\.mp4(?:\?[^\s"\'<>\\]*)?', driver.page_source):
+    for raw in re.findall(r'https?:[^\s"\'<>\\]+\.mp4(?:\?[^\s"\'<>\\]*)?', current_html):
         obs.append((raw.replace("&amp;", "&"), ""))
     return obs
 
@@ -470,11 +424,20 @@ def main():
                     try:
                         item = scrape_video(browser, video_url, fallback, category_cfg)
                     except WebDriverException:
-                        LOG.exception("Video failed: %s", video_url)
+                        LOG.exception("Video failed; restarting browser: %s", video_url)
+                        try:
+                            browser.quit()
+                        except Exception:
+                            pass
+                        browser = driver_create(cfg)
                         continue
                     if item and (item["stream_url"] or not cfg["require_stream"]):
                         results.append(item)
                         LOG.info("Category %s video %d: stream=%s", category["slug"], len(results), bool(item["stream_url"]))
+                        # Keep successful data even if a later page/browser crashes.
+                        checkpoint = Path(cfg["output_json"] + ".checkpoint.json")
+                        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+                        checkpoint.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if not results or not any(item.get("stream_url") for item in results):
             LOG.error("No valid vcdn.anysex.com MP4 streams; old playlist preserved")
             return 1
@@ -485,13 +448,19 @@ def main():
         temp.replace(output)
         LOG.info("Saved %d items to %s (%d with streams)", len(results), output,
                  sum(bool(x["stream_url"]) for x in results))
+        checkpoint = Path(cfg["output_json"] + ".checkpoint.json")
+        if checkpoint.exists():
+            checkpoint.unlink()
         return 0
     except Exception:
         LOG.exception("Scraper error")
         return 1
     finally:
         if browser:
-            browser.quit()
+            try:
+                browser.quit()
+            except Exception:
+                LOG.warning("Browser cleanup failed")
 
 
 if __name__ == "__main__":

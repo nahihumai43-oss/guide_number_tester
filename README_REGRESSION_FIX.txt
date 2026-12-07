@@ -1,0 +1,1 @@
+Regression fix: No iframe traversal before MP4 capture. HTML5 video play() only.\nThis avoids the GitHub Actions hang in switch_to.default_content().\nIf a WebDriver error occurs, restart Chrome and skip the failing item.\nSuccessful items checkpoint to anysex_playlist.json.checkpoint.json; full output as before.\nLive extraction not verified in this environment.\n
