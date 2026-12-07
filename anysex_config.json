@@ -4,11 +4,6 @@
     {
       "slug": "home",
       "urls": [
-        "https://anysex.com/",
-        "https://anysex.com/videos/new/",
-        "https://anysex.com/videos/new/2/",
-        "https://anysex.com/videos/new/3/",
-        "https://anysex.com/videos/new/4/",
         "https://anysex.com/videos/new/5/"
       ]
     },
@@ -19,14 +14,7 @@
         2,
         3,
         4,
-        5,
-        6,
-        7,
-        8,
-        10,
-        11,
-        13,
-        14
+        5
       ]
     }
   ],
